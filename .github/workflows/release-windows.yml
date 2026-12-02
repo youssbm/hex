@@ -1,0 +1,156 @@
+name: Release Windows
+
+# Builds Hex for Windows x64, wraps it in the per-user setup installer, tests
+# the installer silently, and publishes a GitHub release with the files. Manual
+# only. The setup is NOT code-signed (no signing credentials in this fork), and
+# the app is built without an update channel, so it never checks for updates.
+#
+#   gh workflow run release-windows.yml --repo youssbm/hex -f version=3.4.1
+#
+# The version must be the one in Cargo.toml, and docs/releases/<version>.md is
+# the release's notes.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version, X.Y.Z, the same as Cargo.toml's
+        required: true
+        default: "3.4.1"
+        type: string
+      draft:
+        description: Create the release as a draft to review before publishing
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-windows
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and test the installer
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      HEX_VERSION: ${{ inputs.version }}
+      # Portable CPU kernels: without this, ggml tunes to the runner's CPU and
+      # the release would crash on older ones.
+      TRANSCRIBE_CMAKE_ARGS: -DGGML_NATIVE=OFF
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the version
+        shell: pwsh
+        run: |
+          if ($env:HEX_VERSION -notmatch '^\d+\.\d+\.\d+$') { throw "Expected a version like 3.4.1, not $env:HEX_VERSION." }
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($cargo -ne $env:HEX_VERSION) { throw "Cargo.toml is at $cargo, not $env:HEX_VERSION. Bump it first." }
+          if (-not (Test-Path "docs/releases/$env:HEX_VERSION.md")) { throw "Add release notes at docs/releases/$env:HEX_VERSION.md first." }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          env-vars: INCLUDE LIB ImageVersion
+      - name: Install the Vulkan SDK
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+      - name: Install SPIRV-Headers for the Vulkan backend
+        shell: pwsh
+        run: |
+          vcpkg install spirv-headers:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install spirv-headers failed" }
+          $prefix = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -replace '\\','/'
+          $combined = if ($env:CMAKE_PREFIX_PATH) { "$prefix;$env:CMAKE_PREFIX_PATH" } else { $prefix }
+          Add-Content $env:GITHUB_ENV "CMAKE_PREFIX_PATH=$combined"
+      - name: Build hex.exe
+        run: cargo build --locked --release
+      - name: Build hex.com, the console entry point
+        run: cargo build --locked --release -p hex-console
+      - name: Stage the release files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/hex.exe "dist/hex-$env:HEX_VERSION-windows-x64.exe"
+          Copy-Item target/release/hex-console.exe "dist/hex-$env:HEX_VERSION-windows-x64.com"
+          foreach ($file in Get-ChildItem dist) {
+            $head = [IO.File]::ReadAllBytes($file.FullName)[0..1] -join ','
+            if ($head -ne '77,90') { throw "$($file.Name) is not a Windows executable." }
+          }
+      - name: Build the setup installer
+        shell: pwsh
+        run: |
+          scripts/build-windows-installer.ps1 `
+            -Executable "dist/hex-$env:HEX_VERSION-windows-x64.exe" `
+            -Console "dist/hex-$env:HEX_VERSION-windows-x64.com" `
+            -Version $env:HEX_VERSION -Arch x86_64 -OutDir dist
+          if ($LASTEXITCODE -ne 0) { throw "build-windows-installer.ps1 failed" }
+      - name: Install, reinstall, install over another version, and uninstall silently
+        shell: pwsh
+        run: |
+          scripts/test-windows-installer.ps1 `
+            -Installer "dist/hex-setup-$env:HEX_VERSION-windows-x64.exe" `
+            -Executable "dist/hex-$env:HEX_VERSION-windows-x64.exe" `
+            -Console "dist/hex-$env:HEX_VERSION-windows-x64.com" `
+            -Version $env:HEX_VERSION
+          if ($LASTEXITCODE -ne 0) { throw "the installer test failed" }
+      - name: Write the checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          Get-Content dist/SHA256SUMS.txt
+      - name: Upload installer logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-logs
+          path: ${{ runner.temp }}/hex-installer-logs
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hex-windows-x64-release
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish the GitHub release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      HEX_VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hex-windows-x64-release
+          path: dist
+      - name: Create the release
+        run: |
+          tag="v$HEX_VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $tag already exists. Delete it, or bump the version." >&2
+            exit 1
+          fi
+          draft=""
+          if [ "${{ inputs.draft }}" = "true" ]; then draft="--draft"; fi
+          gh release create "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Hex $HEX_VERSION (Windows)" \
+            --notes-file "docs/releases/$HEX_VERSION.md" \
+            --latest \
+            $draft \
+            "dist/hex-setup-$HEX_VERSION-windows-x64.exe" \
+            "dist/hex-$HEX_VERSION-windows-x64.exe" \
+            "dist/hex-$HEX_VERSION-windows-x64.com" \
+            "dist/SHA256SUMS.txt"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets --jq '.url, (.assets[] | "  \(.name)  \(.size) bytes")'
