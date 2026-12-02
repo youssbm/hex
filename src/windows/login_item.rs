@@ -1,26 +1,47 @@
+//! Launch at login on Windows: a `Hex.lnk` shortcut in the user's Startup
+//! folder that runs `hex.exe app --hidden`. It is what other apps register, so
+//! Windows lists it in Settings > Apps > Startup and in Task Manager, and the
+//! switch there is the same state Hex reads (`StartupApproved`).
+//!
+//! Older versions registered a `Run` value, then a `Hex.vbs` script in the same
+//! folder. Windows never ran that script's name on at least one machine (the
+//! same script under another name ran), so `ensure_launcher` moves both to the
+//! shortcut.
+
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use color_eyre::eyre::{Result, WrapErr, eyre};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoUninitialize, IPersistFile, STGM_READ,
+};
+use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+use windows::core::{HSTRING, Interface};
 use winreg::RegKey;
-use winreg::RegValue;
-use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, RegType};
+use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const VALUE_NAME: &str = "Hex";
-/// The Startup folder launcher: the user Run list was skipped at one logon,
-/// while the Startup folder still ran its items.
-const LAUNCHER_NAME: &str = "Hex.vbs";
+/// The Startup folder shortcut Launch at login is.
+const SHORTCUT_NAME: &str = "Hex.lnk";
+/// The script launcher Hex 3.4.0 wrote to the same folder.
+const LEGACY_LAUNCHER_NAME: &str = "Hex.vbs";
+/// What the shortcut passes to `hex.exe`: the resident app without its window.
+const STARTUP_ARGUMENTS: &str = "app --hidden";
 /// Windows' own enabled/disabled state for a Startup folder item.
 const APPROVED_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder";
 
-/// Return the startup registration state. The Startup folder launcher is the
-/// registration now; a Run value left by an older version still reads as on
+/// Return the startup registration state: the shortcut, unless Windows turned
+/// it off. A launcher or Run value left by an older version still reads as on
 /// until the next launch migrates it.
 pub fn is_enabled() -> Result<bool> {
-    if launcher_path().is_some_and(|path| path.exists()) {
-        return launcher_approved();
+    if shortcut_path().is_some_and(|path| path.exists()) {
+        return item_approved(SHORTCUT_NAME);
+    }
+    if legacy_launcher_path().is_some_and(|path| path.exists()) {
+        return legacy_launcher_on();
     }
     run_value_present()
 }
@@ -40,21 +61,21 @@ fn run_value_present() -> Result<bool> {
 }
 
 /// Register or unregister the current executable for the current Windows user.
-/// The Startup folder launcher is the one that runs here; the old Run value is
-/// removed so Windows does not list, or start, Hex twice.
+/// Turning it on also clears a Windows-side off switch for the shortcut, and
+/// removes the old launcher and Run value so Windows does not list, or start,
+/// Hex twice.
 pub fn set_enabled(enabled: bool) -> Result<()> {
     if enabled {
         let executable = std::env::current_exe().wrap_err("could not locate the Hex executable")?;
-        let path = launcher_path().ok_or_else(|| eyre!("the Startup folder is unavailable"))?;
-        write_launcher_at(&path, &executable)?;
-        set_launcher_approved(true)?;
-        remove_run_value()?;
+        let path = shortcut_path().ok_or_else(|| eyre!("the Startup folder is unavailable"))?;
+        write_shortcut(&path, &executable)?;
+        clear_approval(SHORTCUT_NAME)?;
     } else {
-        remove_launcher()?;
-        set_launcher_approved(false)?;
-        remove_run_value()?;
+        remove_shortcut()?;
+        clear_approval(SHORTCUT_NAME)?;
     }
-    Ok(())
+    remove_legacy_launcher()?;
+    remove_run_value()
 }
 
 /// Rewrite an existing startup registration to a new executable, e.g.
@@ -64,32 +85,41 @@ pub fn repoint(executable: &Path) -> Result<()> {
     if !is_enabled()? {
         return Ok(());
     }
-    let Some(path) = launcher_path() else {
+    let Some(path) = shortcut_path() else {
         return Ok(());
     };
-    write_launcher_at(&path, executable)?;
+    write_shortcut(&path, executable)?;
+    remove_legacy_launcher()?;
     remove_run_value()
 }
 
-/// Writes the Startup folder launcher when Launch at login is on, so a logon
-/// that skips the user Run list still starts Hex. Migrates a Run value left by
-/// an older version, and refreshes the launcher after an update. Runs at every
-/// launch before the single-instance claim.
+/// Keeps the Startup folder shortcut right when Launch at login is on: writes
+/// it for this executable if it is missing or names another, and moves a
+/// `Hex.vbs` launcher or Run value left by an older version to it. A launcher
+/// Windows had turned off stays off. Runs at every launch before the
+/// single-instance claim.
 pub fn ensure_launcher() -> Result<()> {
-    let Some(path) = launcher_path() else {
+    let (Some(path), Some(legacy)) = (shortcut_path(), legacy_launcher_path()) else {
         return Ok(());
     };
     let run = run_value_present()?;
-    if !run && !path.exists() {
+    let legacy_present = legacy.exists();
+    if !run && !legacy_present && !path.exists() {
         return Ok(());
     }
-    let executable = std::env::current_exe().wrap_err("could not locate the Hex executable")?;
-    if !launcher_matches(&path, &executable)? {
-        write_launcher_at(&path, &executable)?;
-        tracing::info!(
-            path = %path.display(),
-            "wrote the Startup folder launcher"
-        );
+    // The shortcut stays current even when Windows turned it off, so turning
+    // it back on there starts this version.
+    let wanted = path.exists() || run || (legacy_present && legacy_launcher_on()?);
+    if wanted {
+        let executable = std::env::current_exe().wrap_err("could not locate the Hex executable")?;
+        if !shortcut_matches(&path, &executable) {
+            write_shortcut(&path, &executable)?;
+            tracing::info!(path = %path.display(), "wrote the Startup folder shortcut");
+        }
+    }
+    if legacy_present {
+        remove_legacy_launcher()?;
+        tracing::info!("replaced the Hex.vbs launcher with the Startup folder shortcut");
     }
     if run {
         remove_run_value()?;
@@ -114,98 +144,192 @@ fn remove_run_value() -> Result<()> {
     }
 }
 
-/// Whether Windows still approves the Startup folder launcher. A missing
-/// approval is enabled; the first byte is `1` when Windows disabled it.
-fn launcher_approved() -> Result<bool> {
+/// Windows keeps an item's state in the first byte of its approval value: even
+/// (`02`, `06`) runs it, odd (`01`, `03`, `07`) skips it. An empty or missing
+/// value runs it too.
+fn approved(bytes: &[u8]) -> bool {
+    bytes.first().is_none_or(|first| first % 2 == 0)
+}
+
+/// What Hex 3.4.0 wrote to "approve" its `Hex.vbs`: `03` is a disabled state to
+/// Windows, and the all-zero tail marks it as Hex's own write, since Windows
+/// stamps the time a user turned an item off in Settings.
+const LEGACY_DISABLED_APPROVAL: [u8; 12] = [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+fn approval_bytes(name: &str) -> Result<Option<Vec<u8>>> {
     let current_user = RegKey::predef(HKEY_CURRENT_USER);
     let key = match current_user.open_subkey_with_flags(APPROVED_KEY, KEY_READ) {
         Ok(key) => key,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).wrap_err("could not read Windows startup approvals"),
     };
-    match key.get_raw_value(LAUNCHER_NAME) {
-        Ok(value) => Ok(approved(&value.bytes)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
+    match key.get_raw_value(name) {
+        Ok(value) => Ok(Some(value.bytes)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).wrap_err("could not read the Hex startup approval"),
     }
 }
 
-fn approved(bytes: &[u8]) -> bool {
-    bytes.first() != Some(&1)
+/// Whether Windows still approves a Startup folder item. A missing approval is
+/// enabled.
+fn item_approved(name: &str) -> Result<bool> {
+    Ok(approval_bytes(name)?.is_none_or(|bytes| approved(&bytes)))
 }
 
-fn set_launcher_approved(enabled: bool) -> Result<()> {
-    let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
-        .create_subkey(APPROVED_KEY)
-        .wrap_err("could not open Windows startup approvals")?;
-    if enabled {
-        key.set_raw_value(
-            LAUNCHER_NAME,
-            &RegValue {
-                bytes: vec![3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-                vtype: RegType::REG_BINARY,
-            },
-        )
-        .wrap_err("could not approve the Hex startup launcher")
-    } else if let Err(error) = key.delete_value(LAUNCHER_NAME)
-        && error.kind() != ErrorKind::NotFound
-    {
-        Err(error).wrap_err("could not remove the Hex startup approval")
-    } else {
-        Ok(())
-    }
-}
-
-fn launcher_path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|appdata| {
-        PathBuf::from(appdata)
-            .join(r"Microsoft\Windows\Start Menu\Programs\Startup")
-            .join(LAUNCHER_NAME)
+/// Whether the `Hex.vbs` launcher was on: what Hex 3.4.0 wrote for it counts as
+/// on (it meant it so), and any other off state is the user's.
+fn legacy_launcher_on() -> Result<bool> {
+    Ok(match approval_bytes(LEGACY_LAUNCHER_NAME)? {
+        None => true,
+        Some(bytes) => bytes == LEGACY_DISABLED_APPROVAL || approved(&bytes),
     })
 }
 
-fn launcher_script(executable: &Path) -> String {
-    format!(
-        "Set shell = CreateObject(\"WScript.Shell\")\r\nshell.Run \"\"\"{}\"\" app --hidden\", 0, False\r\n",
-        executable.display()
-    )
-}
-
-fn launcher_bytes(script: &str) -> Vec<u8> {
-    // WSH reads UTF-16LE with a BOM, which keeps non-ASCII profile paths.
-    let mut bytes = vec![0xFF, 0xFE];
-    for unit in script.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-    bytes
-}
-
-fn write_launcher_at(path: &Path, executable: &Path) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).wrap_err("could not create the Startup folder")?;
-    }
-    let temporary = path.with_extension("vbs.tmp");
-    std::fs::write(&temporary, launcher_bytes(&launcher_script(executable)))
-        .wrap_err("could not write the Startup folder launcher")?;
-    std::fs::rename(&temporary, path).wrap_err("could not replace the Startup folder launcher")?;
-    Ok(())
-}
-
-fn launcher_matches(path: &Path, executable: &Path) -> Result<bool> {
-    let Ok(existing) = std::fs::read(path) else {
-        return Ok(false);
+/// Removes an item's approval value, which Windows reads as enabled.
+fn clear_approval(name: &str) -> Result<()> {
+    let current_user = RegKey::predef(HKEY_CURRENT_USER);
+    let key = match current_user.open_subkey_with_flags(APPROVED_KEY, KEY_WRITE) {
+        Ok(key) => key,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).wrap_err("could not open Windows startup approvals"),
     };
-    Ok(existing == launcher_bytes(&launcher_script(executable)))
+    match key.delete_value(name) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).wrap_err("could not clear the Hex startup approval"),
+    }
 }
 
-fn remove_launcher() -> Result<()> {
-    let Some(path) = launcher_path() else {
-        return Ok(());
-    };
+fn startup_folder() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|appdata| {
+        PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\Startup")
+    })
+}
+
+fn shortcut_path() -> Option<PathBuf> {
+    startup_folder().map(|folder| folder.join(SHORTCUT_NAME))
+}
+
+fn legacy_launcher_path() -> Option<PathBuf> {
+    startup_folder().map(|folder| folder.join(LEGACY_LAUNCHER_NAME))
+}
+
+fn remove_file_if_present(path: &Path, what: &'static str) -> Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error).wrap_err("could not remove the Startup folder launcher"),
+        Err(error) => Err(error).wrap_err(what),
+    }
+}
+
+fn remove_shortcut() -> Result<()> {
+    let Some(path) = shortcut_path() else {
+        return Ok(());
+    };
+    remove_file_if_present(&path, "could not remove the Startup folder shortcut")
+}
+
+fn remove_legacy_launcher() -> Result<()> {
+    if let Some(path) = legacy_launcher_path() {
+        remove_file_if_present(&path, "could not remove the old Startup folder launcher")?;
+    }
+    clear_approval(LEGACY_LAUNCHER_NAME)
+}
+
+/// Runs `work` on its own short-lived COM apartment: the shell link classes need
+/// COM, and the callers' threads (the window, the runtime) may or may not have
+/// initialized it, in either mode.
+fn on_com_thread<T: Send + 'static>(
+    work: impl FnOnce() -> windows::core::Result<T> + Send + 'static,
+) -> Result<T> {
+    std::thread::spawn(move || {
+        // SAFETY: a fresh thread, so this is its first COM initialization; it is
+        // balanced below only when it succeeded.
+        let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let result = if init.is_ok() {
+            work()
+        } else {
+            Err(windows::core::Error::from(init))
+        };
+        if init.is_ok() {
+            // SAFETY: balances the successful CoInitializeEx above.
+            unsafe { CoUninitialize() };
+        }
+        result
+    })
+    .join()
+    .map_err(|_| eyre!("the Startup shortcut worker stopped unexpectedly"))?
+    .map_err(|error| eyre!("{error}"))
+}
+
+fn save_shortcut(target: &Path, executable: &Path) -> windows::core::Result<()> {
+    // SAFETY: plain COM calls on a link this function owns; every argument is
+    // an owned HSTRING that outlives its call.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        link.SetPath(&HSTRING::from(executable.as_os_str()))?;
+        link.SetArguments(&HSTRING::from(STARTUP_ARGUMENTS))?;
+        if let Some(directory) = executable.parent() {
+            link.SetWorkingDirectory(&HSTRING::from(directory.as_os_str()))?;
+        }
+        link.SetDescription(&HSTRING::from("Hex"))?;
+        link.SetIconLocation(&HSTRING::from(executable.as_os_str()), 0)?;
+        let file: IPersistFile = link.cast()?;
+        file.Save(&HSTRING::from(target.as_os_str()), true)
+    }
+}
+
+fn read_shortcut(path: &Path) -> windows::core::Result<(String, String)> {
+    let mut target = [0u16; 1024];
+    let mut arguments = [0u16; 1024];
+    // SAFETY: plain COM calls; the buffers outlive them and the find-data
+    // pointer is allowed to be null.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let file: IPersistFile = link.cast()?;
+        file.Load(&HSTRING::from(path.as_os_str()), STGM_READ)?;
+        link.GetPath(&mut target, std::ptr::null_mut(), 0)?;
+        link.GetArguments(&mut arguments)?;
+    }
+    Ok((from_wide(&target), from_wide(&arguments)))
+}
+
+fn from_wide(buffer: &[u16]) -> String {
+    let length = buffer.iter().position(|unit| *unit == 0).unwrap_or(buffer.len());
+    String::from_utf16_lossy(&buffer[..length])
+}
+
+/// Writes the shortcut through a staging file in Hex's own folder and moves it
+/// into place, so the Startup folder never holds a half-written one, and no
+/// stray file whose type Windows would ask about.
+fn write_shortcut(path: &Path, executable: &Path) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).wrap_err("could not create the Startup folder")?;
+    }
+    let staging = crate::app_paths::support_dir()?.join("Hex.lnk.new");
+    let (stage, program) = (staging.clone(), executable.to_path_buf());
+    on_com_thread(move || save_shortcut(&stage, &program))
+        .wrap_err("could not create the Startup folder shortcut")?;
+    // A rename cannot cross volumes, which a redirected Startup folder may.
+    if std::fs::rename(&staging, path).is_err() {
+        std::fs::copy(&staging, path).wrap_err("could not place the Startup folder shortcut")?;
+        let _ = std::fs::remove_file(&staging);
+    }
+    Ok(())
+}
+
+/// Whether the shortcut already starts this executable the way Launch at login
+/// does. One that cannot be read counts as not matching, so it is rewritten.
+fn shortcut_matches(path: &Path, executable: &Path) -> bool {
+    let file = path.to_path_buf();
+    match on_com_thread(move || read_shortcut(&file)) {
+        Ok((target, arguments)) => {
+            Path::new(&target)
+                .as_os_str()
+                .eq_ignore_ascii_case(executable.as_os_str())
+                && arguments == STARTUP_ARGUMENTS
+        }
+        Err(_) => false,
     }
 }
 
@@ -285,7 +409,7 @@ fn write_startup_command(executable: &Path, context: &'static str) -> Result<()>
 }
 
 fn startup_command(executable: &Path) -> String {
-    format!(r#""{}" app --hidden"#, executable.display())
+    format!(r#""{}" {STARTUP_ARGUMENTS}"#, executable.display())
 }
 
 #[cfg(test)]
@@ -301,33 +425,39 @@ mod tests {
     }
 
     #[test]
-    fn the_launcher_runs_the_app_hidden() {
-        let script = launcher_script(Path::new(r"C:\Program Files\Hex\hex.exe"));
-        assert!(script.contains(
-            "shell.Run \"\"\"C:\\Program Files\\Hex\\hex.exe\"\" app --hidden\", 0, False"
-        ));
-        assert!(launcher_bytes(&script).starts_with(&[0xFF, 0xFE]));
-    }
-
-    #[test]
-    fn only_the_disabled_startup_approval_reads_off() {
-        assert!(approved(&[3, 0, 0, 0]));
+    fn an_odd_startup_approval_reads_off() {
         assert!(approved(&[2, 0, 0, 0]));
+        assert!(approved(&[6, 0, 0, 0]));
         assert!(approved(&[]));
         assert!(!approved(&[1, 0, 0, 0]));
+        // Windows skips an item whose value starts with 3, which Hex 3.4.0
+        // wrote to approve its launcher.
+        assert!(!approved(&[3, 0, 0, 0]));
+        assert!(!approved(&LEGACY_DISABLED_APPROVAL));
     }
 
+    /// The shortcut Windows reads at sign-in names the executable, its arguments,
+    /// and the version folder, including a profile path with spaces and
+    /// non-ASCII letters.
     #[test]
-    fn a_changed_executable_rewrites_the_launcher() {
-        let directory = std::env::temp_dir().join(format!("hex-login-item-{}", std::process::id()));
+    fn the_shortcut_starts_the_app_hidden_and_reads_back() {
+        let directory = std::env::temp_dir().join(format!("hex login ü {}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
-        let path = directory.join("Hex.vbs");
-        let old = Path::new(r"C:\Old\hex.exe");
-        write_launcher_at(&path, old).unwrap();
-        assert!(launcher_matches(&path, old).unwrap());
-        assert!(!launcher_matches(&path, Path::new(r"C:\New\hex.exe")).unwrap());
-        assert_eq!(&std::fs::read(&path).unwrap()[..2], &[0xFF, 0xFE]);
+        let executable = directory.join("hex.exe");
+        let path = directory.join("Hex.lnk");
+        let (target, program) = (path.clone(), executable.clone());
+        on_com_thread(move || save_shortcut(&target, &program)).unwrap();
+        assert!(path.is_file());
+        assert!(shortcut_matches(&path, &executable));
+        // Windows paths compare without case.
+        assert!(shortcut_matches(
+            &path,
+            Path::new(&executable.to_string_lossy().to_ascii_uppercase())
+        ));
+        // Another executable, or a missing file, is not a match.
+        assert!(!shortcut_matches(&path, &directory.join("other").join("hex.exe")));
+        assert!(!shortcut_matches(&directory.join("missing.lnk"), &executable));
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
