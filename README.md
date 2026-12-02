@@ -6,7 +6,7 @@ speech-to-text**, a **vocabulary that learns from your corrections**, snippets,
 an AI formatting pass, and a Windows installer you can download from
 [Releases](https://github.com/youssbm/hex/releases/latest).
 
-<img src="docs/images/windows-general.png" width="760" alt="Hex's General pane: enabled, hold Right Ctrl to dictate, OpenAI STT as the speech model, launch at login on">
+<img src="docs/images/windows-general.png" width="800" alt="Hex's General pane: enabled, hold Right Ctrl to dictate, OpenAI STT as the speech model, launch at login on">
 
 - **Dictate anywhere.** Hold the shortcut, talk, let go. Hex pastes into
   whatever app has focus.
@@ -38,7 +38,7 @@ fork does not build macOS, Linux or ARM64 releases (use
 
 The picker in Settings offers three models.
 
-<img src="docs/images/windows-speech-models.png" width="760" alt="The speech model picker comparing Gradium and OpenAI STT: both send the clip to the cloud with Parakeet as the offline fallback, 44 languages, both read your vocabulary">
+<img src="docs/images/windows-speech-models.png" width="800" alt="The speech model picker comparing Gradium and OpenAI STT: both send the clip to the cloud with Parakeet as the offline fallback, 44 languages, both read your vocabulary">
 
 | Model | Where it runs | Sign in with |
 | --- | --- | --- |
@@ -92,7 +92,7 @@ With `OPENAI_API_KEY` set and no `openai-stt.json`, OpenAI STT uses the API key.
 Add the names, products and jargon Hex should spell right, each with the ways
 it tends to be misheard.
 
-<img src="docs/images/windows-vocabulary.png" width="760" alt="The Vocabulary pane: two switches, a Learning card showing 17 learned corrections, and a list of terms with their sounds-like spellings">
+<img src="docs/images/windows-vocabulary.png" width="800" alt="The Vocabulary pane: two switches, a Learning card showing 17 learned corrections, and a list of terms with their sounds-like spellings">
 
 - **Terms and "sounds like".** `Kubernetes` with `cooper nettys, kubernetties`:
   whenever the speech model writes the misheard spelling, Hex fixes it.
@@ -116,7 +116,7 @@ strongest keywords.
 Speak a short phrase and Hex pastes the saved text: an email, a link, an
 address, a signature.
 
-<img src="docs/images/windows-snippets.png" width="760" alt="The Snippets pane: my website, my email, my calendar, my address and sign off, each pointing at the text Hex pastes">
+<img src="docs/images/windows-snippets.png" width="800" alt="The Snippets pane: my website, my email, my calendar, my address and sign off, each pointing at the text Hex pastes">
 
 ## Post Transcription
 
@@ -126,7 +126,7 @@ gone, punctuation and numbers fixed, names kept. You write the instructions. If
 the model fails or is slow, Hex pastes the original transcript, so a dictation
 is never lost. It adds a few seconds, and it needs OpenCode running.
 
-<img src="docs/images/windows-post-transcription.png" width="760" alt="The Post Transcription pane: OpenCode connected, a formatting model, the on switch, and editable instructions">
+<img src="docs/images/windows-post-transcription.png" width="800" alt="The Post Transcription pane: OpenCode connected, a formatting model, the on switch, and editable instructions">
 
 Other text steps, in Output and under Labs: replace words, spoken punctuation
 turned into symbols, an "end with a dot" switch, and your own scripts.
