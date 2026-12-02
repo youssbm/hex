@@ -1,111 +1,176 @@
-# Hex
+# Hex for Windows
 
-Hex is local voice dictation for Mac, Windows and Linux. Hold a key, speak, and
-it pastes.
+Hold a key, speak, and the text appears wherever your cursor is. This fork of
+[Hex](https://github.com/anomalyco/hex) adds **ChatGPT and Gradium
+speech-to-text**, a **vocabulary that learns from your corrections**, snippets,
+an AI formatting pass, and a Windows installer you can download from
+[Releases](https://github.com/youssbm/hex/releases/latest).
 
-## How it works
+<img src="docs/images/windows-general.png" width="800" alt="Hex's General pane: enabled, hold Right Ctrl to dictate, OpenAI STT as the speech model, launch at login on">
 
-- hold the shortcut, speak, then let go
-- Hex transcribes on your device and pastes into whatever app you're in
-- the first run downloads a speech model; after that nothing leaves your machine
-- experimental features live in Labs, at the bottom of the sidebar
+- **Dictate anywhere.** Hold the shortcut, talk, let go. Hex pastes into
+  whatever app has focus.
+- **Pick your engine.** ChatGPT (OpenAI STT) or Gradium in the cloud, or
+  Parakeet on your own computer.
+- **Teach it your words.** Names, products and jargon get spelled right, and
+  Hex learns from the fixes you make.
+- **Save what you type all the time.** Say "my email" and the address appears.
+- **Optionally clean it up** with a model running in OpenCode before it pastes.
 
-## What it does
+## Install on Windows
 
-- hold the shortcut to dictate, or set Shortcut mode to Tap to start and stop
-  with a press
-- the text lands at the cursor in whatever app you're in
-- Option-Shift-V pastes the last dictation again (Ctrl-Alt-V on Windows and Linux)
-- History keeps your dictations, searchable, for 7 days by default
-- Output runs every dictation through steps you choose (word replacements,
-  built-in cleanups, your own scripts, an optional OpenCode rewrite), with
-  different steps per app or website
-- Vocabulary is one list of names Hex should know; Whisper and Qwen3-ASR read
-  it while transcribing, Parakeet models read it with Labs › Vocabulary help
-  on, and the OpenCode rewrite uses it
-- Annotate records the screen while you draw and talk, on macOS, Linux and
-  Windows (GNOME Wayland needs Labs › Annotate on GNOME)
-- an authenticated local API and the [TypeScript SDK](sdk/typescript/README.md)
-  transcribe with the same model, for your own tools
-- Meetings is a macOS lab that records a call and writes the transcript
+1. Download **`hex-setup-3.4.1-windows-x64.exe`** from the
+   [latest release](https://github.com/youssbm/hex/releases/latest) and run it.
+2. If Windows SmartScreen says it protected your PC, choose **More info**, then
+   **Run anyway**. The setup is not code-signed.
+3. Open Hex from the Start menu. It lives in the system tray.
 
-Output and History:
+The installer is per-user: no administrator rights, files in `%APPDATA%\hex`,
+and `hex` added to your `PATH`. Run a newer setup over an old one to upgrade;
+settings, history and models stay. This build does not check for updates itself.
+Uninstall from Settings › Apps; your settings are kept.
 
-<img src="docs/images/output.png" width="600" alt="Hex output: the steps every dictation runs, a Try box, and different steps per app">
-
-<img src="docs/images/history.png" width="600" alt="Hex history: past dictations, a search field, and one entry's raw transcript, app, processing and model">
+`SHA256SUMS.txt` on the release page has the checksums. Windows x64 only: this
+fork does not build macOS, Linux or ARM64 releases (use
+[upstream's downloads](https://github.com/anomalyco/hex#downloads) for those).
 
 ## Speech models
 
-Hex downloads one model the first time it runs and transcribes with it on your
-machine from then on. On an English system that's Parakeet Unified English: it
-writes while you talk, so the text is ready when you let go. Other languages
-start with the model recommended for them. That model also serves meetings and
-`hex transcribe`.
+The picker in Settings offers three models.
 
-Settings' picker offers more, among others:
+<img src="docs/images/windows-speech-models.png" width="800" alt="The speech model picker comparing Gradium and OpenAI STT: both send the clip to the cloud with Parakeet as the offline fallback, 44 languages, both read your vocabulary">
 
-- Parakeet v3: 25 European languages, and it hears which one you speak
-- Cohere Transcribe: the fewest wrong words, in 14 languages; a big download
-- Whisper large-v3-turbo: almost any language, and it reads your vocabulary
-- Qwen3-ASR 0.6B: Chinese and 29 more, and it reads your vocabulary
-- SenseVoice Small: Chinese, Japanese, Korean and English; a small download
-- Nemotron 3.5 ASR: writes while you talk, in 27 languages
-- Granite Speech 5.0: IBM's model, seven languages, with punctuation
-- one-language models: ivrit.ai Whisper for Hebrew, GigaAM v3 for Russian,
-  NB-Whisper for Norwegian, KB-Whisper for Swedish, QwenCleo-ASR for Egyptian
-  Arabic
-- more English models: Parakeet v2 and Underdog Bark 3.0
-
-Add a GGUF model of your own with "Add model file…" in the picker; see
-[your own speech models](docs/features/own-models.md).
-
-## Downloads
-
-Stable is the current release. Dev is the newest build of `dev` and updates
-itself from the dev channel.
-
-| Platform | Stable | Dev |
+| Model | Where it runs | Sign in with |
 | --- | --- | --- |
-| macOS (Apple silicon) | [DMG](https://anoma.ly/hex/download/macos-arm64-dmg) | [DMG](https://anoma.ly/hex/download/dev/macos-arm64-dmg) |
-| Windows x64 | [Installer](https://anoma.ly/hex/download/windows-x64-setup) | [Installer](https://anoma.ly/hex/download/dev/windows-x64-setup) |
-| Windows ARM64 | [Installer](https://anoma.ly/hex/download/windows-arm64-setup) | [Installer](https://anoma.ly/hex/download/dev/windows-arm64-setup) |
-| Linux x86_64 | [Executable](https://anoma.ly/hex/download/linux-x64) | [Executable](https://anoma.ly/hex/download/dev/linux-x64) |
-| Linux x86_64 (Debian, Ubuntu) | [.deb](https://anoma.ly/hex/download/linux-x64-deb) | [.deb](https://anoma.ly/hex/download/dev/linux-x64-deb) |
-| Linux x86_64 (Fedora, openSUSE) | [.rpm](https://anoma.ly/hex/download/linux-x64-rpm) | [.rpm](https://anoma.ly/hex/download/dev/linux-x64-rpm) |
-| Linux ARM64 | [Executable](https://anoma.ly/hex/download/linux-arm64) | [Executable](https://anoma.ly/hex/download/dev/linux-arm64) |
-| Linux ARM64 (Debian, Ubuntu) | [.deb](https://anoma.ly/hex/download/linux-arm64-deb) | [.deb](https://anoma.ly/hex/download/dev/linux-arm64-deb) |
-| Linux ARM64 (Fedora, openSUSE) | [.rpm](https://anoma.ly/hex/download/linux-arm64-rpm) | [.rpm](https://anoma.ly/hex/download/dev/linux-arm64-rpm) |
+| **OpenAI STT** (ChatGPT) | OpenAI's servers | your ChatGPT session, or an OpenAI API key |
+| **Gradium** | Gradium's servers | a Gradium API key (`gsk_…`) |
+| **Parakeet** | your computer | nothing; it is a download |
 
-Or install with:
+Gradium is a speech-to-text service, so it turns your voice into text; Hex does
+not use it to speak.
 
-- Homebrew: `brew install --cask anomalyco/tap/hex`
-- AUR: `yay -S hex-bin`
-- install script (Linux): `curl -fsSL https://anoma.ly/hex/install-linux.sh | sh`
-- Nix (Linux): `nix profile add github:anomalyco/hex`
+**OpenAI STT** can use the sign-in the ChatGPT desktop app and Codex CLI keep in
+`~/.codex/auth.json`, so a ChatGPT account is enough. Hex renews that session's
+token in the background before it expires, so dictation doesn't quietly drop
+back to Parakeet. Or sign in with an `OPENAI_API_KEY`.
+
+**Gradium** takes an API key, pasted into the sign-in sheet or set as
+`GRADIUM_API_KEY`. Your terms ride along as keywords so it misses them less
+often.
+
+Click **Sign in** under a model to connect it. Keys and sessions are saved on
+this computer only.
+
+**Cloud models send each dictation's audio to the provider.** Parakeet never
+does. Keep Parakeet downloaded: it is the offline fallback, and Hex needs a
+local model installed to dictate at all. Both cloud models transcribe 44
+languages and read your vocabulary.
+
+<details>
+<summary>Config files</summary>
+
+Both are normally written by the sign-in sheet, in `%APPDATA%\hex`.
+
+`openai-stt.json`:
+
+```json
+{ "backend": "codex_session", "model": "gpt-4o-mini-transcribe", "language": "en", "auth_path": "", "api_key": "" }
+```
+
+`gradium.json`:
+
+```json
+{ "api_key": "gsk_…", "language": "en", "model": "default", "boost": 3, "learn": true, "corrections": { "fonon": "Phonon" } }
+```
+
+With `OPENAI_API_KEY` set and no `openai-stt.json`, OpenAI STT uses the API key.
+
+</details>
+
+## Vocabulary that learns
+
+Add the names, products and jargon Hex should spell right, each with the ways
+it tends to be misheard.
+
+<img src="docs/images/windows-vocabulary.png" width="800" alt="The Vocabulary pane: two switches, a Learning card showing 17 learned corrections, and a list of terms with their sounds-like spellings">
+
+- **Terms and "sounds like".** `Kubernetes` with `cooper nettys, kubernetties`:
+  whenever the speech model writes the misheard spelling, Hex fixes it.
+- **Use vocabulary** turns the whole thing on or off: recognition hints,
+  corrections, rewriting prompts and search.
+- **Learn from edits.** When you fix a word right after dictating, Hex notices
+  the change, asks the Post Transcription model whether it is a name worth
+  keeping, and remembers it.
+- **The Learning card** shows how many corrections Hex has learned and the one
+  it fixes most.
+- Learned corrections apply to every transcript. Terms are ranked by how often
+  they turn up, and the most used go to the speech model first, as OpenAI
+  prompt context or as Gradium keywords. The list is shared with the local
+  Parakeet model when Labs › Vocabulary help is on.
+
+Hex keeps up to 500 corrections and 200 learned terms, and sends Gradium its 64
+strongest keywords.
+
+## Snippets
+
+Speak a short phrase and Hex pastes the saved text: an email, a link, an
+address, a signature.
+
+<img src="docs/images/windows-snippets.png" width="800" alt="The Snippets pane: my website, my email, my calendar, my address and sign off, each pointing at the text Hex pastes">
+
+## Post Transcription
+
+Optionally, Hex sends the finished transcript to a model running in
+[OpenCode](https://opencode.ai) and pastes the cleaned-up version: filler words
+gone, punctuation and numbers fixed, names kept. You write the instructions. If
+the model fails or is slow, Hex pastes the original transcript, so a dictation
+is never lost. It adds a few seconds, and it needs OpenCode running.
+
+<img src="docs/images/windows-post-transcription.png" width="800" alt="The Post Transcription pane: OpenCode connected, a formatting model, the on switch, and editable instructions">
+
+Other text steps, in Output and under Labs: replace words, spoken punctuation
+turned into symbols, an "end with a dot" switch, and your own scripts.
+
+## More
+
+- **Launch at login** is a Startup shortcut, so it shows up under
+  Settings › Apps › Startup, and that switch is the one Hex reads.
+- **History** keeps your dictations, searchable, for 7 days by default.
+- **Modes** use different steps per app or website.
+- **Annotate** records the screen while you draw and talk.
+- **Labs** holds experimental features, off by default.
+- **Local API and [TypeScript SDK](sdk/typescript/README.md)** transcribe with
+  the same models, for your own tools.
 
 ## Command line
 
-`hex transcribe meeting.m4a` prints a recording's transcript, whether or not
-the app is running. It reads WAV, AIFF, CAF, FLAC, MP3, Ogg, WebM, and
-MP4/M4A/MOV, including a video's soundtrack. The same `hex` controls the
-running app (`hex status`, `hex dictation`, `hex settings`); see
-[`docs/cli.md`](docs/cli.md).
+`hex` controls the running app:
 
-On macOS the CLI is inside the app. Homebrew links it for you; otherwise link
-it somewhere on your `PATH` that you own:
-
-```sh
-ln -s /Applications/Hex.app/Contents/MacOS/hex ~/.local/bin/hex
+```powershell
+hex status                       # model, listener, update state
+hex launch-at-login              # report; add on or off to change it
+hex window show vocabulary       # open a pane: settings, models, modes,
+                                 # snippets, vocabulary, post-transcription, history
+hex transcribe meeting.m4a       # print a recording's transcript
 ```
 
-Linux and Windows installs put `hex` on your `PATH`.
+See [`docs/cli.md`](docs/cli.md) for the rest, and [`docs/`](docs/README.md) for
+everything else.
 
-More docs are in [`docs/`](docs/README.md).
+## Building and releasing
 
-## Contributing
+Releases are built on GitHub. Run the **Release Windows** workflow from
+[Actions](https://github.com/youssbm/hex/actions/workflows/release-windows.yml)
+with the version from `Cargo.toml`. It compiles Hex, builds the installer,
+tests install, reinstall, upgrade and uninstall on a Windows runner, and
+publishes the release with its checksums. Notes live in
+`docs/releases/<version>.md`.
 
-We don't take pull requests. [Open an issue](https://github.com/anomalyco/hex/issues)
-describing the bug or idea, and our agents usually turn it around fast.
+To build from source on Windows, see
+[Requirements for source builds](docs/windows.md#requirements-for-source-builds).
 
-MIT licensed.
+## Credits
+
+Hex is by [Anomaly](https://github.com/anomalyco/hex); this fork adds the
+cloud speech models, vocabulary learning, snippets, post transcription and the
+Windows startup fix on top of it. MIT licensed.
