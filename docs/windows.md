@@ -250,7 +250,10 @@ hex app
   closing the window only hides it.
 - The window uses the shared Rune panes (General, Modes,
   History, the transcription picker, first-run setup) with Windows rows:
-  Launch at login (the current-user Run key), no terminal-paste row. The
+  Launch at login (a `Hex.lnk` shortcut in the user's Startup folder that runs
+  `hex.exe app --hidden`, so Windows lists it under Settings › Apps › Startup
+  and that switch is the one Hex reads; the older Run value and `Hex.vbs`
+  launcher move to it at the next launch), no terminal-paste row. The
   sidebar footer holds Check for updates, and Download update for unmanaged
   installs. Shortcuts are recorded by
   polling the keyboard with the listener's hook suspended, because modifier-only chords never reach the window as key events.

@@ -107,6 +107,10 @@ Type: filesandordirs; Name: "{app}\bin"
 Type: files; Name: "{app}\current-version"
 Type: files; Name: "{app}\current-version.partial"
 Type: files; Name: "{app}\install.json"
+; Launch at login: the Startup folder shortcut the app writes, and the
+; Hex.vbs launcher 3.4.0 wrote there. Hex's Run value is removed in [Code].
+Type: files; Name: "{userstartup}\Hex.lnk"
+Type: files; Name: "{userstartup}\Hex.vbs"
 
 [Code]
 function InitializeSetup(): Boolean;
